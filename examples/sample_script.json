@@ -1,0 +1,77 @@
+{
+ "language": "en-us",
+ "scenes": [
+  {
+   "kind": "title",
+   "title": "The Water Cycle",
+   "subtitle": "Four stages that repeat continuously",
+   "narration": "The water cycle. In this video we cover its four main stages.",
+   "cites": [
+    "S1",
+    "S5"
+   ]
+  },
+  {
+   "tag": "Stages 1 and 2",
+   "title": "Evaporation and condensation",
+   "points": [
+    {
+     "head": "Evaporation",
+     "detail": "Liquid water changes into water vapour, driven by heat from the sun.",
+     "narration": "Evaporation is the process by which liquid water changes into water vapour. Heat from the sun drives evaporation from oceans, lakes and rivers.",
+     "cites": [
+      "S2"
+     ],
+     "evidence": [
+      "liquid water changes into water vapour",
+      "Heat from the sun drives evaporation"
+     ]
+    },
+    {
+     "head": "Condensation",
+     "detail": "Water vapour cools and changes back into tiny liquid droplets that gather to form clouds.",
+     "narration": "Condensation happens when water vapour cools and changes back into tiny liquid droplets. These droplets gather to form clouds.",
+     "cites": [
+      "S3"
+     ],
+     "evidence": [
+      "water vapour cools and changes back into tiny liquid droplets",
+      "gather to form clouds"
+     ]
+    }
+   ],
+   "layout": "cards"
+  },
+  {
+   "tag": "Stages 3 and 4",
+   "title": "Precipitation and collection",
+   "points": [
+    {
+     "head": "Precipitation",
+     "detail": "Water falls from clouds as rain, snow, sleet or hail.",
+     "narration": "Precipitation is water falling from clouds as rain, snow, sleet or hail.",
+     "cites": [
+      "S4"
+     ],
+     "evidence": [
+      "water falling from clouds as rain, snow, sleet or hail"
+     ]
+    },
+    {
+     "head": "Collection",
+     "detail": "Water collects in rivers, lakes and the ocean, or soaks into the ground.",
+     "narration": "After precipitation, water collects in rivers, lakes and the ocean, or soaks into the ground. The cycle then repeats continuously.",
+     "cites": [
+      "S4",
+      "S5"
+     ],
+     "evidence": [
+      "water collects in rivers, lakes and the ocean, or soaks into the ground",
+      "The cycle repeats continuously"
+     ]
+    }
+   ],
+   "layout": "flow"
+  }
+ ]
+}
