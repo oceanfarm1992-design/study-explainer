@@ -52,6 +52,10 @@ study-explainer render lecture3 --voice af_heart # add --fast for 720p
 Other commands: `study-explainer voices`, `doctor`, `install-models`. Supported inputs: `.pptx .docx .pdf .md .txt`
 (scanned PDFs and image-only slides need OCR first; the tool refuses to guess).
 
+## Hardware check
+
+The agent runs `check_setup` first (or you run `study-explainer doctor`). It reads your CPU cores, RAM and GPU, then picks the render size: capable PCs get 1080p, weaker ones 720p. The Kokoro voice and the 2D style need only a CPU.
+
 ## Animations and captions
 
 Every point animates in as it is spoken, and the narration appears word by word at the bottom, following the voice
