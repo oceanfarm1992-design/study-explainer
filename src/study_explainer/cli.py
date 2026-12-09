@@ -100,6 +100,9 @@ def doctor() -> int:
             line(mod, True)
         except Exception:
             line(mod, False)
+    from .hardware import report
+
+    print("\n" + report())
     return 0 if ok else 1
 
 

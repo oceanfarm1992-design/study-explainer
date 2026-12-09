@@ -88,7 +88,8 @@ def list_voices() -> str:
 
 @mcp.tool()
 def check_setup() -> str:
-    """Report whether Kokoro model files and ffmpeg are installed."""
+    """Check this PC: model files, ffmpeg, CPU, RAM, GPU, and the render settings it can handle.
+    Call this FIRST in every new session and follow its recommended size (fast=True means 720p)."""
     from .cli import doctor
     import contextlib
     import io

@@ -10,6 +10,7 @@ When the user gives study material (.pptx .docx .pdf .md .txt) and wants an expl
 local Kokoro voice, and render the MP4 on the user's computer.
 
 ### Workflow
+0. `check_setup()` first, every session. It lists CPU, RAM, GPU and whether the Kokoro models are present. If models are missing, run `study-explainer install-models`. Render at the size it recommends (`fast=True` = 720p on weaker PCs); use all of it on a capable PC (1080p).
 1. `extract_source(file_path)` - returns numbered source units `[S1]`, `[S2]`... Read ALL of them.
 2. Write `script_json` (format in the `save_script` tool description). Group related units into scenes of 2-5 points.
 3. `save_script(project, script_json)` - the grounding gate. Fix every ERROR it lists and call again until it passes.
