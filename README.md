@@ -20,7 +20,7 @@ your notes ──► extract (numbered units S1, S2…) ──► agent writes s
 Requires Python 3.10+ and, for the agent part, [Claude Code](https://claude.com/claude-code) and/or Codex.
 
 ```bash
-git clone https://github.com/<you>/study-explainer
+git clone https://github.com/oceanfarm1992-design/study-explainer
 cd study-explainer
 python install.py          # Windows: py install.py
 ```
