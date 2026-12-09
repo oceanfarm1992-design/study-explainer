@@ -44,6 +44,17 @@ ORDINALS = {
 FREE_ORDINALS = {"first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"}
 NUMWORDS = set(UNITS) | set(TENS) | set(SCALES) | set(ORDINALS)
 
+OP_WORDS = {
+    "=": [],
+    "-": ["minus", "less", "deduct", "subtract", "difference", "excluding", "after deducting", "net of"],
+    "\u2212": ["minus", "less", "deduct", "subtract", "difference", "excluding", "after deducting", "net of"],
+    "+": ["plus", "add", "sum", "total", "together", "combined", "includes"],
+    "x": ["times", "multipl", "product"],
+    "\u00d7": ["times", "multipl", "product"],
+    "/": ["divid", "per ", "ratio", "quotient", "share"],
+    "\u00f7": ["divid", "per ", "ratio", "quotient", "share"],
+}
+
 FRAMING = [
     "for example", "for instance", "e.g", "imagine", "suppose", "let's say", "typically", "generally", "usually",
     "in practice", "in real life", "in simple terms", "think of", "analogy", "commonly", "often", "in most cases",
@@ -192,12 +203,32 @@ def validate(script: dict, source: dict, strict: bool = False) -> Report:
             continue
         points = sc.get("points") or []
         layout = sc.get("layout", "list")
-        if layout not in ("list", "cards", "flow"):
-            rep.errors.append(f"scene {si}: layout must be list, cards or flow (got {layout!r})")
-        elif layout in ("cards", "flow") and len(points) > 6:
-            rep.errors.append(f"scene {si}: layout '{layout}' takes at most 6 points")
+        if layout not in ("list", "cards", "flow", "equation", "tree"):
+            rep.errors.append(f"scene {si}: layout must be list, cards, flow, equation or tree (got {layout!r})")
+        elif layout in ("cards", "flow", "tree", "equation") and len(points) > (5 if layout == "equation" else 7):
+            rep.errors.append(f"scene {si}: layout '{layout}' takes at most {5 if layout == 'equation' else 7} points")
         elif layout == "flow":
             rep.warnings.append(f"scene {si}: 'flow' implies an order or sequence - use it only if the notes themselves give that order")
+        elif layout == "tree":
+            if len(points) < 2:
+                rep.errors.append(f"scene {si}: 'tree' needs a parent point followed by at least one branch")
+            rep.warnings.append(f"scene {si}: 'tree' claims the later points belong under the first - confirm the notes say so")
+        if layout == "equation":
+            all_text = " ".join(units.get(c, "") for p_ in points for c in (p_.get("cites") or []))
+            low_all = norm_quote(all_text)
+            if points and (points[0].get("op") or "").strip():
+                rep.errors.append(f"scene {si}: the first term of an equation has no operator")
+            for pi_, p_ in enumerate(points, 1):
+                op = (p_.get("op") or "").strip()
+                if not op:
+                    if pi_ > 1:
+                        rep.errors.append(f"scene {si} point {pi_}: equation terms after the first need an `op` (=, +, -, x, /)")
+                    continue
+                if op not in OP_WORDS:
+                    rep.errors.append(f"scene {si} point {pi_}: operator '{op}' not allowed (use =, +, -, x or /)")
+                elif OP_WORDS[op] and not any(re.search(r"\b" + w, low_all) for w in OP_WORDS[op]):
+                    rep.errors.append(
+                        f"scene {si} point {pi_}: operator '{op}' needs the cited text to say so (one of: {', '.join(OP_WORDS[op])})")
         if not points:
             rep.errors.append(f"scene {si}: no points")
             continue

@@ -52,12 +52,21 @@ study-explainer render lecture3 --voice af_heart # add --fast for 720p
 Other commands: `study-explainer voices`, `doctor`, `install-models`. Supported inputs: `.pptx .docx .pdf .md .txt`
 (scanned PDFs and image-only slides need OCR first; the tool refuses to guess).
 
-## Animations
+## Animations and captions
 
-Every point animates in as it is spoken: it slides in, earlier points dim, and short tags (section numbers, deadlines)
-pop. Each scene picks a layout: `list` (default), `cards` (parallel items, such as "four sources"), or `flow`
-(numbered steps joined by a connector that draws itself, only when the notes give an order). Animation changes how the
-notes are shown, never what they say; on-screen text goes through the same grounding gate as the narration.
+Every point animates in as it is spoken, and the narration appears word by word at the bottom, following the voice
+(word timing is estimated from the speech, so expect it to be close, not frame-exact). Each scene picks a layout:
+
+| layout | shows | use only when the notes... |
+|---|---|---|
+| `list` (default) | points slide in, earlier ones dim | (always safe) |
+| `cards` | a grid of cards that pop in | list parallel items |
+| `flow` | numbered steps joined by a connector that draws itself | give an order |
+| `equation` | terms assemble into `A = B - C` | define A from B and C (operators are checked) |
+| `tree` | a parent with branches growing out of it | say the items belong under it |
+
+Animation changes how the notes are shown, never what they say; on-screen text goes through the same grounding gate
+as the narration.
 
 ## How "no hallucination" is enforced
 

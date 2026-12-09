@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from concurrent.futures import ProcessPoolExecutor
@@ -42,23 +43,85 @@ def _locators(source: dict, cites: list[str]) -> str:
     return ", ".join(loc[c] for c in cites if c in loc)
 
 
+def speech_bounds(data: np.ndarray, sr: int) -> tuple[float, float]:
+    """Start and end (seconds) of the audible speech inside a clip."""
+    loud = np.flatnonzero(np.abs(data) > 0.02)
+    if len(loud) == 0:
+        return 0.0, len(data) / sr
+    return loud[0] / sr, (loud[-1] + 1) / sr
+
+
+def word_starts(text: str, t0: float, t1: float) -> list[float]:
+    """Estimate when each word starts: speech time shared out by word length, with pauses at punctuation."""
+    words = text.split()
+    weights = []
+    for w in words:
+        wt = len(re.sub(r"\W", "", w)) + 1.5
+        if w.endswith((",", ";", ":")):
+            wt += 2.5
+        elif w.endswith((".", "!", "?")):
+            wt += 5.0
+        weights.append(wt)
+    total = sum(weights) or 1.0
+    starts, acc = [], 0.0
+    for wt in weights:
+        starts.append(t0 + (t1 - t0) * acc / total)
+        acc += wt
+    return starts
+
+
+def chunk_ids(words: list[str], max_words: int = 7) -> list[int]:
+    """Group words into short caption phrases that break at sentence ends and commas."""
+    ids, cid, n = [], 0, 0
+    for w in words:
+        ids.append(cid)
+        n += 1
+        if w.endswith((".", "!", "?")) or n >= max_words or (w.endswith((",", ";", ":")) and n >= 4):
+            cid += 1
+            n = 0
+    return ids
+
+
+def _cap_at(words, starts, ends_at, chunks, t):
+    """Caption state at time t: (words in this phrase, index of the current word) or None."""
+    if not words or t < starts[0] or t >= ends_at:
+        return None
+    i = max(j for j, st in enumerate(starts) if st <= t)
+    cid = chunks[i]
+    idxs = [j for j, c in enumerate(chunks) if c == cid]
+    return ([words[j] for j in idxs], i - idxs[0])
+
+
 def _frames_job(job: dict):
-    """Draw the motion frames and the final hold frame for one step (runs in a worker process)."""
+    """Draw one step: 0.7 s of motion, then a still per spoken word. Runs in a worker process.
+    Returns [(png path, seconds)] covering exactly the step's duration."""
     cv = Canvas(*job["size"])
     out = Path(job["dir"])
-    name = job["name"]
-    sc = job["scene"]
-    last = None
+    name, dur = job["name"], job["dur"]
+    words, starts = job["words"], job["starts"]
+    chunks = chunk_ids(words)
+    ends_at = (starts[-1] + 0.9) if starts else 0.0
+    ends_at = min(ends_at, job["speech_end"] + 0.35) if starts else 0.0
+    anim_t = ANIM_FRAMES / FPS
+    files = []
+
+    def draw(p, t, tag):
+        cap = _cap_at(words, starts, ends_at, chunks, t)
+        im = cv.frame(job["scene"], job["idx"], job["n"], job["upto"], p, job["srcs"], job["layout"], job["credit"], cap)
+        path = out / f"{name}_{tag}.png"
+        im.save(path, compress_level=1)
+        return path
+
     for i in range(ANIM_FRAMES):
-        p = i / (ANIM_FRAMES - 1)
-        if sc.get("kind") == "title":
-            im = cv.title_frame(sc, job["idx"], job["n"], job["credit"], p)
-        else:
-            im = cv.points_frame(sc, job["idx"], job["n"], job["upto"], p, job["srcs"], job["layout"])
-        im.save(out / f"{name}_{i:03d}.png", compress_level=1)
-        last = im
-    last.save(out / f"{name}_hold.png", compress_level=1)
-    return name
+        files.append((draw(i / (ANIM_FRAMES - 1), i / FPS, f"a{i:03d}"), 1 / FPS))
+    marks = sorted({t for t in starts if t > anim_t} | ({ends_at} if ends_at > anim_t else set()))
+    bounds = [anim_t] + [m for m in marks if m < dur] + [dur]
+    for j in range(len(bounds) - 1):
+        d_ = bounds[j + 1] - bounds[j]
+        if d_ <= 1e-3:
+            continue
+        files.append((draw(1.0, bounds[j] + 1e-4, f"h{j:03d}"), d_))
+    return name, [(str(p), d_) for p, d_ in files]
 
 
 def build(project: Path, voice: str = tts.DEFAULT_VOICE, size=(1920, 1080), speed: float = 1.0,
@@ -99,21 +162,27 @@ def build(project: Path, voice: str = tts.DEFAULT_VOICE, size=(1920, 1080), spee
             dur = LEAD + a + tail
             data, sr = sf.read(str(wav), dtype="float32")
             chunks += [np.zeros(int(LEAD * sr), dtype="float32"), data, np.zeros(int(tail * sr), dtype="float32")]
+            sp0, sp1 = speech_bounds(data, sr)
             srcs = [_locators(source, p.get("cites", [])) for p in sc.get("points", [])]
             steps.append(dict(scene=sc, idx=si, n=n, upto=upto, srcs=srcs, layout=sc.get("layout", "list"),
-                              credit=credit, size=size, dir=str(work / "frames"), name=f"s{si:02d}_{k}", dur=dur))
+                              credit=credit, size=size, dir=str(work / "frames"), name=f"s{si:02d}_{k}", dur=dur,
+                              words=text.split(), starts=word_starts(text, LEAD + sp0, LEAD + sp1),
+                              speech_end=LEAD + sp1))
         log(f"scene {si}/{n} spoken")
 
     # 2) frames, in parallel
     try:
+        results = {}
         with ProcessPoolExecutor(max_workers=max(1, os.cpu_count() or 1)) as ex:
-            for i, _ in enumerate(ex.map(_frames_job, steps), 1):
+            for i, (nm, files) in enumerate(ex.map(_frames_job, steps), 1):
+                results[nm] = files
                 if i % 10 == 0:
                     log(f"frames: {i}/{len(steps)} points drawn")
     except Exception as e:  # e.g. restricted environments without multiprocessing
         log(f"parallel drawing unavailable ({e}); drawing serially")
-        for st in steps:
-            _frames_job(st)
+        results = dict(_frames_job(st) for st in steps)
+    for st in steps:
+        st["files"] = results[st["name"]]
 
     # 3) one encoded file per scene
     scene_files = []
@@ -142,21 +211,19 @@ def build(project: Path, voice: str = tts.DEFAULT_VOICE, size=(1920, 1080), spee
 
 
 def _encode_scene(dir_: Path, si: int, group: list[dict], fade_in=False) -> Path:
+    """One MP4 per scene from a concat list of (still, duration) pairs."""
     out = dir_.parent / f"scene_{si:02d}.mp4"
-    cmd = [ffmpeg_exe(), "-y", "-v", "error"]
-    fc, labels = [], []
-    for k, st in enumerate(group):
-        name = st["name"]
-        cmd += ["-framerate", str(FPS), "-i", str(dir_ / f"{name}_%03d.png")]
-        cmd += ["-framerate", str(FPS), "-i", str(dir_ / f"{name}_hold.png")]
-        hold = max(0.04, st["dur"] - ANIM_FRAMES / FPS)
-        fc.append(f"[{2 * k}:v]format=yuv420p,setpts=PTS-STARTPTS[m{k}]")
-        fc.append(f"[{2 * k + 1}:v]format=yuv420p,loop=-1:1,trim=duration={hold:.3f},setpts=PTS-STARTPTS[h{k}]")
-        labels += [f"[m{k}]", f"[h{k}]"]
-    fc.append("".join(labels) + f"concat=n={len(labels)}:v=1:a=0,fps={FPS}{',fade=t=in:d=0.5' if fade_in else ''}[o]")
+    lst = dir_.parent / f"scene_{si:02d}.txt"
+    lines, last = [], None
+    for st in group:
+        for path, d_ in st["files"]:
+            lines.append(f"file '{Path(path).resolve().as_posix()}'\nduration {d_:.5f}\n")
+            last = path
+    lines.append(f"file '{Path(last).resolve().as_posix()}'\n")  # concat demuxer needs the last file repeated
+    lst.write_text("".join(lines), encoding="utf-8")
     tmp = out.with_name(out.stem + ".tmp.mp4")
-    cmd += ["-filter_complex", ";".join(fc), "-map", "[o]", "-c:v", "libx264", "-crf", "18", "-preset", "veryfast",
-            "-pix_fmt", "yuv420p", "-r", str(FPS), str(tmp)]
-    _run(cmd)
+    vf = f"fps={FPS},format=yuv420p" + (",fade=t=in:d=0.5" if fade_in else "")
+    _run([ffmpeg_exe(), "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-vf", vf,
+          "-c:v", "libx264", "-crf", "18", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-r", str(FPS), str(tmp)])
     tmp.replace(out)
     return out

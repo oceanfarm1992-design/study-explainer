@@ -41,12 +41,13 @@ def save_script(project: str, script_json: str, strict: bool = False) -> str:
     {"language":"en-us","credit":"optional text",
      "scenes":[
       {"kind":"title","title":"...","subtitle":"...","narration":"...","cites":["S1"]},
-      {"tag":"SMALL LABEL","title":"Scene title","layout":"list|cards|flow","points":[
+      {"tag":"SMALL LABEL","title":"Scene title","layout":"list|cards|flow|equation|tree","points":[
          {"head":"short heading","detail":"optional on-screen sentence (<230 chars)",
-          "chip":"optional short tag e.g. '5 years'",
+          "chip":"optional short tag e.g. '5 years'", "op":"equation only: = + - x /",
           "narration":"what the voice says, only from the notes","cites":["S3"],
           "evidence":["exact phrase copied from S3","another exact phrase"]}]}]}
-    layout: list (default) | cards (parallel items) | flow (use only if the notes give an order).
+    layout: list (default) | cards (parallel items) | flow (only if the notes give an order) |
+    equation (only if the notes define A from B and C; give points after the first an `op`) | tree (parent + branches).
     """
     proj = _proj(project)
     try:

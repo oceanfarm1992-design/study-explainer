@@ -21,7 +21,14 @@ local Kokoro voice, and render the MP4 on the user's computer.
 - `list` (default): points slide in one at a time; earlier ones dim. Safe for anything.
 - `cards`: items that are parallel categories or a short set (e.g. "four sources", "five duties"). 2-6 points.
 - `flow`: numbered steps joined by a connector that draws itself. Use ONLY when the notes themselves give an order
-  or sequence (numbered steps, "first... then..."). Never invent an order. 2-6 points.
+  or sequence (numbered steps, "first... then..."). Never invent an order. 2-7 points.
+- `equation`: terms assemble into a formula `A = B - C`. Use ONLY when the notes define A from B and C. Give every
+  point after the first an `op` (`=`, `+`, `-`, `x`, `/`); the gate rejects an operator the cited text does not
+  express in words (e.g. `-` needs "deducting", "less", "difference"...). First point = the result (A). 2-5 points.
+- `tree`: first point is the parent, the rest branch out of it. Use ONLY when the notes say these items belong under
+  it (e.g. "four sources of income: ..."). 2-7 points.
+- Captions: the narration is also shown word by word at the bottom, following the voice. Write narration you are happy
+  to see on screen.
 - `chip` (optional, on any point): a short tag copied from the notes, such as a section number, deadline or amount.
 - Animation shows what the notes say more clearly; it never adds content. Anything on screen is checked like narration.
 

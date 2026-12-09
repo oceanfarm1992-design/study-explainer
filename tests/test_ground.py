@@ -67,3 +67,37 @@ def test_flow_warns_about_order():
     scr["scenes"][1]["layout"] = "flow"
     rep = ground.validate(scr, src)
     assert rep.ok and any("flow" in w for w in rep.warnings)
+
+
+def _eq_script(op2="-", text="Taxable income is assessable income after deducting losses."):
+    src = {"file": "n.txt", "units": [{"id": "S1", "locator": "block 1", "text": text}]}
+    pt = lambda head, op, ev: {"head": head, "op": op, "narration": head + ".", "cites": ["S1"], "evidence": [ev]}
+    scr = {"scenes": [{"tag": "T", "title": "Taxable income", "layout": "equation", "points": [
+        pt("Taxable income", "", "Taxable income"), pt("Assessable income", "=", "assessable income"),
+        pt("Losses", op2, "after deducting losses")]}]}
+    return scr, src
+
+
+def test_equation_with_supported_operator_passes():
+    scr, src = _eq_script()
+    assert ground.validate(scr, src).ok
+
+
+def test_equation_operator_needs_wording_in_notes():
+    scr, src = _eq_script(op2="+")
+    assert any("operator '+'" in e for e in ground.validate(scr, src).errors)
+    scr, src = _eq_script(op2="-", text="Taxable income is assessable income and losses.")
+    assert any("operator '-'" in e for e in ground.validate(scr, src).errors)
+
+
+def test_equation_first_term_has_no_operator():
+    scr, src = _eq_script()
+    scr["scenes"][0]["points"][0]["op"] = "="
+    assert any("first term" in e for e in ground.validate(scr, src).errors)
+
+
+def test_tree_needs_branches():
+    src = {"file": "n.txt", "units": [{"id": "S1", "locator": "b", "text": "Income has four sources."}]}
+    scr = {"scenes": [{"title": "Income", "layout": "tree", "points": [
+        {"head": "Income", "narration": "Income.", "cites": ["S1"], "evidence": ["Income has"]}]}]}
+    assert any("tree" in e for e in ground.validate(scr, src).errors)
