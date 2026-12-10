@@ -27,7 +27,8 @@ GLUE = set(
     """first second third fourth fifth sixth seventh eighth ninth tenth next finally lastly let lets welcome thank
 thanks watching video walk look looking start starting begin turn moving wrap recap remember keep mind key main
 important idea point points simply means mean covered covers cover includes include including called see say says
-said note notes explain explains section together overall summary quick two three four five""".split()
+said note notes explain explains section together overall summary quick two three four five
+degree degrees percent celsius millimeter millimeters millimetre millimetres""".split()  # spoken forms of the symbols ° % mm
 )
 
 UNITS = {
@@ -114,6 +115,19 @@ def numbers_in(text: str) -> set[str]:
     return out
 
 
+def deligature(s: str) -> str:
+    """PDF text has ligatures ('zebra \ufb01sh', 'signi \ufb01cant') and line-break hyphens ('minerali- zation').
+    Keep the plain reading AND a repaired reading, so a word or phrase matches whichever way the page shows it.
+    This only widens matching to what the page really shows; it never adds words."""
+    import unicodedata
+
+    plain = unicodedata.normalize("NFKC", s)
+    fixed = re.sub(r"(?<=[A-Za-z]) (?=[\ufb00-\ufb06])", "", s)
+    fixed = unicodedata.normalize("NFKC", fixed)
+    fixed = re.sub(r"(?<=[a-z])- (?=[a-z])", "", fixed)
+    return plain if fixed == plain else plain + "\n" + fixed
+
+
 def norm_quote(s: str) -> str:
     s = s.casefold().replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
     s = s.replace("–", "-").replace("—", "-")
@@ -167,7 +181,7 @@ def _check_text(kind: str, where: str, text: str, src_text: str, src_stems: set[
 
 def validate(script: dict, source: dict, strict: bool = False) -> Report:
     rep = Report()
-    units = {u["id"]: u["text"] for u in source["units"]}
+    units = {u["id"]: deligature(u["text"]) for u in source["units"]}
     scenes = script.get("scenes") or []
     if not scenes:
         rep.errors.append("script has no scenes")
