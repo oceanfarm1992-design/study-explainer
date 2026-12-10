@@ -17,7 +17,8 @@ your notes ──► extract (numbered units S1, S2…) ──► agent writes s
 
 ## Install (one command)
 
-Requires Python 3.10+ and, for the agent part, [Claude Code](https://claude.com/claude-code) and/or Codex.
+Requires Python 3.10-3.13 (the Kokoro voice has no packages for 3.14 yet; if your default Python is newer, the
+installer uses an installed 3.10-3.13 automatically) and, for the agent part, [Claude Code](https://claude.com/claude-code) and/or Codex.
 
 ```bash
 git clone https://github.com/oceanfarm1992-design/study-explainer
@@ -29,7 +30,8 @@ The installer: creates a private `.venv`, installs the package, downloads the Ko
 SHA-256 verified) to `~/.study-explainer/models`, registers the MCP server with Claude Code (`claude mcp add`)
 and/or Codex (`codex mcp add`), installs the instructions (Claude skill / `~/.codex/AGENTS.md`), and runs a speech
 test. ffmpeg is bundled through `imageio-ffmpeg`, or your system ffmpeg is used if present.
-Flags: `--no-register`, `--no-model`, `--claude-only`, `--codex-only`. Re-running is safe.
+Flags: `--no-register`, `--no-model`, `--claude-only`, `--codex-only`, `--share-feedback` / `--no-share`.
+Re-running is safe. At the end it asks (default **no**) whether to share anonymous feedback; see [Privacy](#privacy).
 
 ## Use
 
@@ -49,8 +51,10 @@ study-explainer validate lecture3                # grounding gate
 study-explainer render lecture3 --voice af_heart # add --fast for 720p
 ```
 
-Other commands: `study-explainer voices`, `doctor`, `install-models`. Supported inputs: `.pptx .docx .pdf .md .txt`
-(scanned PDFs and image-only slides need OCR first; the tool refuses to guess).
+Other commands: `study-explainer voices`, `doctor`, `install-models`, `prefs`, `feedback`, `lessons`, `share-preview`.
+`render` also takes `--motion auto|smooth|normal|low|off` and `--theme midnight|paper|chalk`. Supported inputs: `.pptx .docx .pdf .md .txt`
+(scanned PDFs and image-only slides need OCR first; the tool refuses to guess). Pictures in slides, Word files and
+PDFs are extracted too; see [Pictures from your notes](#pictures-from-your-notes).
 
 ## Hardware check
 
@@ -68,9 +72,39 @@ Every point animates in as it is spoken, and the narration appears word by word 
 | `flow` | numbered steps joined by a connector that draws itself | give an order |
 | `equation` | terms assemble into `A = B - C` | define A from B and C (operators are checked) |
 | `tree` | a parent with branches growing out of it | say the items belong under it |
+| `image` | a picture from your notes beside the points | cite the slide/page the picture is on |
 
 Animation changes how the notes are shown, never what they say; on-screen text goes through the same grounding gate
 as the narration.
+
+Nothing sits still: the background drifts slowly, the camera pushes in gently across each scene, the point being
+spoken gets an underline and a pulse when the voice says a word of its heading, cards flip in, and scenes change with
+a wipe. `motion` sets how smooth the quiet parts are (`smooth` 15 fps, `normal` 10, `low` 5, `off` = still holds,
+fastest); `auto` picks smooth at 1080p and normal at 720p. Three themes: `midnight` (dark), `paper` (light), `chalk`.
+
+## Pictures from your notes
+
+`extract` keeps the pictures in each slide, Word section and PDF page, tied to that unit (`S3-img1`). It drops
+icon-sized pictures, thin lines and logos that repeat on most slides. For PDFs it also keeps a snapshot of each page
+(`S4-page`, up to 80 pages), because many PDF diagrams are drawn as shapes and cannot be pulled out as a picture.
+
+A scene with `"layout": "image", "image": "S3-img1"` shows the picture beside up to four points, labelled with where
+it came from. The gate only allows a picture from a unit that the scene cites, and the narration must still come from
+the unit's text: the agent may look at a picture to judge whether it helps, but it never describes what only the
+picture shows.
+
+## Preferences and feedback (it learns your style)
+
+The tool remembers, on your computer only (`~/.study-explainer/`):
+
+- **Preferences**: voice, speed, theme, motion, quality, layouts you like or avoid, and style wishes such as
+  "short scenes". Say them to the agent ("always use the light theme") or run
+  `study-explainer prefs --set theme=paper speed=0.9`.
+- **Feedback**: after each video the agent asks for a 1-5 rating and what to change. `study-explainer lessons` shows
+  what it has learned, for example "often too fast" or "cards are in your best-rated videos". The agent reads this
+  before writing the next script.
+
+It learns style and pacing, never facts: nothing from one set of notes is used in another video.
 
 ## How "no hallucination" is enforced
 
@@ -93,6 +127,15 @@ Use `--strict` (tighter wording match) when stakes are high.
 Voice synthesis and rendering are local. The script is written by whichever agent you use, so the text of your notes
 goes to that agent's provider just as it does when you paste notes into it.
 
+**Anonymous feedback (opt-in, off by default).** If you say yes at install (or run
+`study-explainer prefs --set share_feedback=true`), each rating you give also sends a small anonymous summary to the
+maintainers so the tool can improve for everyone: the rating, feedback tags, which layouts/theme/motion/speed the
+video used, its length, the input file type, your PC's render tier, and counts of grounding-check error kinds. Your
+written comments are included only if you also set `share_comments=true`. Your notes, scripts, file and project
+names, audio and video are never sent, and nothing identifies you or your computer. `study-explainer share-preview`
+prints exactly what would be sent. If no feedback server is configured, the summary is only saved to
+`~/.study-explainer/outbox/` for you to share by hand. Turn it off any time with `share_feedback=false`.
+
 ## Layout
 
 ```
@@ -100,11 +143,13 @@ install.py                 one-step installer
 AGENTS.md / CLAUDE.md      agent instructions (Codex / Claude Code)
 .claude/skills/...         the same as a Claude skill
 src/study_explainer/       extract.py ground.py tts.py anim.py render.py models.py mcp_server.py cli.py
+                           prefs.py (local preferences + feedback)  share.py (opt-in anonymous feedback)
 examples/                  sample notes + a script that passes the gate
-tests/                     pytest suite for the gate
+tests/                     pytest suite (gate, pictures, animation, preferences, sharing)
+ROADMAP.md                 what is done and what is next
 ```
 
 ## Licences
 
 Code: MIT. Kokoro model and voices: Apache-2.0 (via [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx)).
-ffmpeg (via imageio-ffmpeg) keeps its own licence.
+ffmpeg (via imageio-ffmpeg) and pdfium (via pypdfium2, Apache-2.0 / BSD-3) keep their own licences.

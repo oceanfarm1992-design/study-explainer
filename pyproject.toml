@@ -17,6 +17,7 @@ dependencies = [
   "python-pptx",
   "python-docx",
   "pypdf",
+  "pypdfium2",
   "imageio-ffmpeg",
   "mcp>=1.2,<2",
 ]

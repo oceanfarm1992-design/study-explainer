@@ -61,6 +61,9 @@ FRAMING = [
     "in practice", "in real life", "in simple terms", "think of", "analogy", "commonly", "often", "in most cases",
 ]
 
+LAYOUTS = ("list", "cards", "flow", "equation", "tree", "image")
+THEMES = ("midnight", "paper", "chalk")
+
 TOKEN = re.compile(r"[a-z]+(?:'[a-z]+)?|\d+(?:[.,]\d+)*")
 
 
@@ -182,7 +185,10 @@ def _check_text(kind: str, where: str, text: str, src_text: str, src_stems: set[
 def validate(script: dict, source: dict, strict: bool = False) -> Report:
     rep = Report()
     units = {u["id"]: deligature(u["text"]) for u in source["units"]}
+    images = {im["id"]: im for im in source.get("images", [])}
     scenes = script.get("scenes") or []
+    if script.get("theme") and script["theme"] not in THEMES:
+        rep.errors.append(f"theme must be one of {', '.join(THEMES)} (got {script['theme']!r})")
     if not scenes:
         rep.errors.append("script has no scenes")
         return rep
@@ -217,10 +223,30 @@ def validate(script: dict, source: dict, strict: bool = False) -> Report:
             continue
         points = sc.get("points") or []
         layout = sc.get("layout", "list")
-        if layout not in ("list", "cards", "flow", "equation", "tree"):
-            rep.errors.append(f"scene {si}: layout must be list, cards, flow, equation or tree (got {layout!r})")
+        if layout not in LAYOUTS:
+            rep.errors.append(f"scene {si}: layout must be {', '.join(LAYOUTS[:-1])} or {LAYOUTS[-1]} (got {layout!r})")
         elif layout in ("cards", "flow", "tree", "equation") and len(points) > (5 if layout == "equation" else 7):
             rep.errors.append(f"scene {si}: layout '{layout}' takes at most {5 if layout == 'equation' else 7} points")
+        elif layout == "image" and len(points) > 4:
+            rep.errors.append(f"scene {si}: layout 'image' takes at most 4 points (the picture uses half the screen)")
+        # pictures: only from a unit this scene cites, so the picture belongs to the notes being explained
+        img_id = sc.get("image")
+        if layout == "image" and not img_id:
+            rep.errors.append(f"scene {si}: layout 'image' needs an `image` id from extract_source (e.g. \"S3-img1\")")
+        if img_id:
+            img = images.get(img_id)
+            cited = {c for p_ in points for c in (p_.get("cites") or [])}
+            if img is None:
+                rep.errors.append(f"scene {si}: image '{img_id}' is not one of the pictures extracted from the notes")
+            elif img["unit"] not in cited:
+                rep.errors.append(
+                    f"scene {si}: image '{img_id}' comes from {img['unit']} ({img.get('locator', '')}), "
+                    f"which no point in this scene cites")
+            elif layout != "image":
+                rep.errors.append(f"scene {si}: `image` is shown only with layout 'image'")
+            else:
+                rep.warnings.append(
+                    f"scene {si}: shows picture {img_id} - narration must not describe details that only the picture shows")
         elif layout == "flow":
             rep.warnings.append(f"scene {si}: 'flow' implies an order or sequence - use it only if the notes themselves give that order")
         elif layout == "tree":
@@ -282,6 +308,20 @@ def validate(script: dict, source: dict, strict: bool = False) -> Report:
     if unused:
         rep.warnings.append("source units not covered by the video: " + ", ".join(unused))
     return rep
+
+
+ERROR_KINDS = [("number", "number/date"), ("framing", "introduces an example"), ("terms", "terms not found"),
+               ("evidence", "evidence"), ("cites", "cites"), ("image", "image"), ("layout", "layout"),
+               ("operator", "operator"), ("length", "characters")]
+
+
+def error_categories(rep: Report) -> dict[str, int]:
+    """Counts of error kinds only (no text): used for the local usage log and anonymous feedback."""
+    out: dict[str, int] = {}
+    for e in rep.errors:
+        kind = next((k for k, key in ERROR_KINDS if key in e), "other")
+        out[kind] = out.get(kind, 0) + 1
+    return out
 
 
 def format_report(rep: Report) -> str:
