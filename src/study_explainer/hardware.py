@@ -66,7 +66,7 @@ def probe() -> dict:
         "recommended": rec,
         "notes": [
             "Kokoro voice and the 2D renderer run on the CPU; a GPU is not needed for them.",
-            "A GPU is only used by the optional 3D style (not built yet)." if gpu else "No GPU found: 2D style only.",
+            "A GPU is not used yet; a GPU-only 3D style is on the roadmap." if gpu else "No GPU found: 2D style only.",
         ],
     }
 

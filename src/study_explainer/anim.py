@@ -6,7 +6,11 @@ Layouts (chosen per scene with "layout" in script.json):
   flow   numbered steps joined by a connector that draws itself    (ONLY when the notes give an order)
   equation  terms assemble into a formula such as  A = B - C        (ONLY when the notes define A from B and C)
   tree   one parent with branches that grow out of it              (ONLY when the notes say these belong under it)
+  image  a picture from the cited slide/page beside the points     (the picture must come from a cited unit)
 Word-by-word captions follow the voice at the bottom of every frame.
+
+Motion that never adds content: a slowly drifting background, a gentle camera push-in across each scene,
+an underline and pulse on the point while its words are spoken, and a wipe between scenes.
 """
 from __future__ import annotations
 
@@ -14,21 +18,39 @@ import math
 import os
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-BG = (12, 24, 41)
-PANEL = (21, 38, 62)
-PANEL_DIM = (16, 31, 52)
-ACC = (45, 212, 191)
-ACC_DIM = (30, 110, 106)
-GOLD = (250, 204, 21)
-GOLD_DIM = (90, 84, 30)
-TXT = (240, 246, 252)
-DIM = (120, 138, 160)
-MUTED = (170, 186, 205)
-INK = (12, 24, 41)
+THEMES = {
+    # dark navy with teal and gold (the original look)
+    "midnight": dict(BG=(12, 24, 41), PANEL=(21, 38, 62), PANEL_DIM=(16, 31, 52), ACC=(45, 212, 191),
+                     ACC_DIM=(30, 110, 106), GOLD=(250, 204, 21), GOLD_DIM=(90, 84, 30), TXT=(240, 246, 252),
+                     DIM=(120, 138, 160), MUTED=(170, 186, 205), INK=(12, 24, 41), GLOW1=(40, 90, 140), GLOW2=(30, 120, 110)),
+    # light paper with indigo and orange
+    "paper": dict(BG=(244, 241, 234), PANEL=(255, 255, 255), PANEL_DIM=(236, 232, 223), ACC=(79, 70, 229),
+                  ACC_DIM=(165, 160, 220), GOLD=(234, 120, 30), GOLD_DIM=(236, 200, 170), TXT=(24, 28, 40),
+                  DIM=(140, 140, 150), MUTED=(70, 74, 90), INK=(255, 255, 255), GLOW1=(220, 214, 250), GLOW2=(250, 225, 200)),
+    # green chalkboard with chalk colours
+    "chalk": dict(BG=(28, 48, 40), PANEL=(38, 64, 53), PANEL_DIM=(32, 55, 46), ACC=(250, 250, 240),
+                  ACC_DIM=(150, 170, 160), GOLD=(255, 214, 102), GOLD_DIM=(110, 100, 60), TXT=(248, 248, 240),
+                  DIM=(140, 165, 152), MUTED=(205, 220, 210), INK=(28, 48, 40), GLOW1=(50, 80, 66), GLOW2=(60, 90, 70)),
+}
+DEFAULT_THEME = "midnight"
+CAP_BG = (8, 17, 30)
 
-LAYOUTS = ("list", "cards", "flow", "equation", "tree")
+BG = PANEL = PANEL_DIM = ACC = ACC_DIM = GOLD = GOLD_DIM = TXT = DIM = MUTED = INK = GLOW1 = GLOW2 = (0, 0, 0)
+
+
+def set_theme(name: str | None) -> str:
+    """Switch the palette for this process. Unknown names fall back to the default theme."""
+    name = name if name in THEMES else DEFAULT_THEME
+    globals().update(THEMES[name])
+    return name
+
+
+set_theme(DEFAULT_THEME)
+
+LAYOUTS = ("list", "cards", "flow", "equation", "tree", "image")
 
 
 # ---------- helpers ----------
@@ -59,6 +81,11 @@ def lerpc(c1, c2, t):
 def mix(c, a):
     """Colour c at opacity a over the background (cheap alpha for the flat background)."""
     return lerpc(BG, c, clamp(a))
+
+
+def smooth(t: float) -> float:
+    t = clamp(t)
+    return t * t * (3 - 2 * t)
 
 
 _FONT_DIRS = [
@@ -119,23 +146,68 @@ def wrap(d, text, f, maxw):
 
 # ---------- canvas ----------
 class Canvas:
-    def __init__(self, w: int, h: int):
+    def __init__(self, w: int, h: int, assets: dict | None = None):
         self.w, self.h = w, h
         self.k = w / 1920
         self._scratch = ImageDraw.Draw(Image.new("RGB", (8, 8)))
         self._geo: dict = {}
+        self._tex = None
+        self._img_cache: dict = {}
+        self.assets = assets or {}  # image id -> {"path": ..., "locator": ...}
+        self.fx: dict = {}
         self.bottom = h - self.s(215)  # keep clear of the caption band
 
     def s(self, v: float) -> int:
         return max(1, int(v * self.k))
 
+    # -- living background: soft glows + a faint dot grid, larger than the frame so it can drift
+    def _texture(self):
+        if self._tex is None:
+            W, H = int(self.w * 1.16), int(self.h * 1.16)
+            sw, sh = max(8, W // 8), max(8, H // 8)
+            yy, xx = np.mgrid[0:sh, 0:sw].astype(np.float32)
+            img = np.zeros((sh, sw, 3), np.float32) + np.array(BG, np.float32)
+            blobs = [(0.18, 0.22, 0.30, GLOW1, 0.55), (0.82, 0.30, 0.26, GLOW2, 0.40),
+                     (0.62, 0.86, 0.34, GLOW1, 0.45), (0.08, 0.90, 0.22, GLOW2, 0.30)]
+            for cx, cy, r, col, st in blobs:
+                g = np.exp(-(((xx - cx * sw) ** 2 + (yy - cy * sh) ** 2) / (2 * (r * sw) ** 2)))
+                img += g[..., None] * (np.array(col, np.float32) - np.array(BG, np.float32)) * st
+            tex = Image.fromarray(np.clip(img, 0, 255).astype(np.uint8)).resize((W, H), Image.BICUBIC)
+            d = ImageDraw.Draw(tex)
+            step, r = self.s(56), max(1, self.s(2))
+            dot = lerpc(BG, DIM, 0.22)
+            for y in range(0, H, step):
+                for x in range((y // step % 2) * step // 2, W, step):
+                    d.ellipse([x - r, y - r, x + r, y + r], fill=dot)
+            self._tex = tex
+        return self._tex
+
+    def background(self, t: float):
+        tex = self._texture()
+        mx, my = (tex.width - self.w) / 2, (tex.height - self.h) / 2
+        ox = int(mx + mx * 0.85 * math.sin(t * 0.06))
+        oy = int(my + my * 0.85 * math.cos(t * 0.045))
+        im = tex.crop((ox, oy, ox + self.w, oy + self.h))
+        d = ImageDraw.Draw(im)
+        # a few slow particles rising; deterministic so frames are reproducible
+        for i in range(12):
+            speed = 6 + (i * 37 % 11)
+            x = (i * 0.618 * self.w + 40 * math.sin(t * 0.3 + i)) % self.w
+            y = self.h - ((t * self.s(speed) + i * self.h / 12 * 1.7) % (self.h + self.s(40)))
+            r = self.s(3 + i % 4)
+            d.ellipse([x - r, y - r, x + r, y + r], fill=lerpc(BG, ACC, 0.18 + 0.06 * (i % 3)))
+        return im
+
     # -- shared chrome
     def base(self, progress: float):
-        im = Image.new("RGB", (self.w, self.h), BG)
-        d = ImageDraw.Draw(im)
-        d.rectangle([0, self.h - self.s(8), self.w, self.h], fill=PANEL)
-        d.rectangle([0, self.h - self.s(8), int(self.w * progress), self.h], fill=ACC)
-        return im, d
+        im = self.background(self.fx.get("t", 0.0))
+        return im, ImageDraw.Draw(im)
+
+    def shadow(self, d, box, a, radius=18):
+        s = self.s
+        x0, y0, x1, y1 = box
+        d.rounded_rectangle([x0 + s(8), y0 + s(12), x1 + s(8), y1 + s(12)], radius,
+                            fill=lerpc(BG, (0, 0, 0), 0.35 * clamp(a)))
 
     def header(self, d, sc, idx, n, a):
         s = self.s
@@ -193,12 +265,24 @@ class Canvas:
         a, dim, dx = state["a"], state["dim"], state.get("dx", 0)
         fh, fd, fc = font(True, s(40 * scale)), font(False, s(30 * scale)), font(True, s(28 * scale))
         x_a, x_b = x0 + dx, self.w - s(120) + dx
-        d.rounded_rectangle([x_a, y, x_b, y + h - s(14)], 18, fill=mix(lerpc(PANEL, PANEL_DIM, dim), a))
+        if dim < 0.5:
+            self.shadow(d, [x_a, y, x_b, y + h - s(14)], a * (1 - dim))
+        pulse = state.get("pulse", 0.0)
+        d.rounded_rectangle([x_a, y, x_b, y + h - s(14)], 18, fill=mix(lerpc(PANEL, PANEL_DIM, dim), a),
+                            outline=lerpc(mix(PANEL, a), GOLD, pulse * 0.8) if pulse > 0.02 else None,
+                            width=max(1, s(3)))
         bar = state.get("bar", 1 - dim)
         if bar > 0.02:
-            d.rounded_rectangle([x_a, y, x_a + s(12), y + max(s(14), int((h - s(14)) * bar))], 6, fill=mix(ACC, a))
-        d.text((x_text + dx, y + s(20 * scale)), self._points[k].get("head", ""), font=fh,
-               fill=mix(lerpc(TXT, MUTED, dim), a))
+            d.rounded_rectangle([x_a, y, x_a + s(12), y + max(s(14), int((h - s(14)) * bar))], 6,
+                                fill=mix(lerpc(ACC, GOLD, pulse), a))
+        head = self._points[k].get("head", "")
+        hx, hy = x_text + dx, y + s(20 * scale)
+        d.text((hx, hy), head, font=fh, fill=mix(lerpc(TXT, MUTED, dim), a))
+        ul = state.get("ul", 0.0)
+        if ul > 0.01 and dim < 0.5:
+            uw = d.textlength(head, font=fh) * ease(ul)
+            uy = hy + s(50 * scale)
+            d.rounded_rectangle([hx, uy, hx + max(2, uw), uy + max(2, s(5))], 3, fill=mix(GOLD, a * (1 - dim)))
         for j, l in enumerate(dl):
             d.text((x_text + dx, y + s((20 + 52 + 42 * j - 6) * scale)), l, font=fd, fill=mix(lerpc(MUTED, DIM, dim), a))
         chip = self._points[k].get("chip")
@@ -209,7 +293,7 @@ class Canvas:
                 cx1 = chip_x1 + dx
                 cx0 = cx1 - tw - s(44)
                 cy0, cy1 = y + s(18), y + s(70)
-                sc_ = back(pop)
+                sc_ = back(pop) * (1 + 0.12 * state.get("pulse", 0.0))
                 mw, mh = (cx1 - cx0) / 2, (cy1 - cy0) / 2
                 cxm, cym = (cx0 + cx1) / 2, (cy0 + cy1) / 2
                 d.rounded_rectangle([cxm - mw * sc_, cym - mh * sc_, cxm + mw * sc_, cym + mh * sc_], s(26),
@@ -232,16 +316,21 @@ class Canvas:
         if layout == "tree":
             return self._tree_frame(im, d, sc, upto, p, srcs)
         flow = layout == "flow"
-        x0 = s(120) + (s(90) if flow else 0)
+        img_w = 0
+        if layout == "image":
+            img_w = self._image_panel(im, d, sc, upto, p)
+        x0 = s(120) + (s(90) if flow else 0) + img_w
         x_text = x0 + s(45)
         if key not in self._geo:
-            self._geo[key] = self._list_geo(sc, x_text, s(1250) - (s(90) if flow else 0))
+            width = (self.w - s(120) - x_text - s(200)) if img_w else s(1250) - (s(90) if flow else 0)
+            self._geo[key] = self._list_geo(sc, x_text, width)
         geo = self._geo[key]
         chip_x1 = self.w - s(160)
         for k in range(upto + 1):
             cur = k == upto
             if cur:
-                st = dict(a=ease(p / 0.75), dim=0.0, bar=ease(p), pop=clamp((p - 0.35) / 0.5), dx=int((1 - ease(p)) * s(90)))
+                st = dict(a=ease(p / 0.75), dim=0.0, bar=ease(p), pop=clamp((p - 0.35) / 0.5), dx=int((1 - ease(p)) * s(90)),
+                          ul=self.fx.get("ul", 0.0), pulse=self.fx.get("pulse", 0.0))
             elif k == upto - 1:
                 st = dict(a=1.0, dim=ease(p), bar=1 - ease(p), pop=1.0)
             else:
@@ -296,14 +385,21 @@ class Canvas:
                 d.rounded_rectangle([x, y, x + cw, y + ch], 22, fill=mix(PANEL_DIM, 0.6), outline=mix(DIM, 0.35), width=2)
                 continue
             cur = k == upto
-            a = ease(p / 0.7) if cur else 1.0
-            sc_ = (0.88 + 0.12 * back(p)) if cur else 1.0
-            mw, mh = cw / 2 * sc_, ch / 2 * sc_
+            a = ease(p / 0.5) if cur else 1.0
+            # a card flip: the card turns in edge-on (width 0) to face-on, like a 3D card seen from the front
+            flip = ease(clamp(p / 0.6)) if cur else 1.0
+            xs = abs(math.sin(flip * math.pi / 2))
+            pulse = self.fx.get("pulse", 0.0) if cur else 0.0
+            mw, mh = cw / 2 * xs, ch / 2 * (0.94 + 0.06 * flip)
             cxm, cym = x + cw / 2, y + ch / 2
             dim = ease(p) if k == upto - 1 else (1.0 if k < upto - 1 else 0.0)
-            d.rounded_rectangle([cxm - mw, cym - mh, cxm + mw, cym + mh], 22, fill=mix(lerpc(PANEL, PANEL_DIM, dim), a),
-                                outline=mix(ACC, a) if cur else None, width=s(4))
-            if sc_ > 0.97 or not cur:
+            if dim < 0.5 and mw > 2:
+                self.shadow(d, [cxm - mw, cym - mh, cxm + mw, cym + mh], a, 22)
+            face = mix(lerpc(PANEL, PANEL_DIM, dim), a) if flip > 0.5 or not cur else mix(ACC_DIM, a)
+            if mw > 2:
+                d.rounded_rectangle([cxm - mw, cym - mh, cxm + mw, cym + mh], 22, fill=face,
+                                    outline=mix(lerpc(ACC, GOLD, pulse), a) if cur else None, width=s(4 + 2 * pulse))
+            if xs > 0.97 or not cur:
                 self._card_text(d, pts[k], k, x, y, cw, ch, dim, a)
         self.footer(d, srcs[upto] if srcs else "", ease(p))
         return im
@@ -387,9 +483,12 @@ class Canvas:
             mw, mh = w / 2 * sc_, h / 2 * sc_
             cx = bx + w / 2
             outline = ACC if k == 0 else (GOLD if cur else DIM)
+            pulse = self.fx.get("pulse", 0.0) if cur else 0.0
+            if cur or k == 0:
+                self.shadow(d, [cx - mw, cy - mh, cx + mw, cy + mh], a, 20)
             d.rounded_rectangle([cx - mw, cy - mh, cx + mw, cy + mh], 20,
                                 fill=mix(PANEL if (cur or k == 0) else PANEL_DIM, a),
-                                outline=mix(outline, a), width=s(4 if (cur or k == 0) else 2))
+                                outline=mix(outline, a), width=s((4 if (cur or k == 0) else 2) + 3 * pulse))
             if sc_ > 0.95 or not cur:
                 ty = cy - len(lines) * s(58 * scale) / 2
                 for l in lines:
@@ -462,12 +561,68 @@ class Canvas:
                 path = [(rx + rw, ry), (mid_x, ry), (mid_x, cy_k), (kx0, cy_k)]
                 self._draw_path(d, path, frac, ACC if cur else ACC_DIM)
                 if cur:
-                    st = dict(a=ease((p - 0.25) / 0.6), dim=0.0, bar=ease(p), pop=clamp((p - 0.5) / 0.5), dx=int((1 - ease(p)) * s(60)))
+                    st = dict(a=ease((p - 0.25) / 0.6), dim=0.0, bar=ease(p), pop=clamp((p - 0.5) / 0.5), dx=int((1 - ease(p)) * s(60)),
+                              ul=self.fx.get("ul", 0.0), pulse=self.fx.get("pulse", 0.0))
                 else:
                     st = dict(a=1.0, dim=ease(p) if k == upto - 2 else 1.0, bar=0.0, pop=1.0)
                 self._row(d, geo, k, p, kx0, st, kx0 + s(45), self.w - s(160))
         self.footer(d, srcs[upto] if srcs else "", ease(p))
         return im
+
+    # -- image: a picture from the cited slide/page on the left, points on the right
+    def _load_image(self, img_id: str, box_w: int, box_h: int):
+        key = (img_id, box_w, box_h)
+        if key not in self._img_cache:
+            meta = self.assets.get(img_id) or {}
+            pic = None
+            try:
+                with Image.open(meta["path"]) as src:
+                    pic = src.convert("RGB")
+                pic.thumbnail((box_w, box_h), Image.LANCZOS)
+                if pic.width < box_w * 0.6 and pic.height < box_h * 0.6:  # small picture: enlarge a little
+                    f = min(box_w * 0.75 / pic.width, box_h * 0.75 / pic.height)
+                    pic = pic.resize((int(pic.width * f), int(pic.height * f)), Image.LANCZOS)
+            except Exception:
+                pic = None
+            self._img_cache[key] = pic
+        return self._img_cache[key]
+
+    def _image_panel(self, im, d, sc, upto, p) -> int:
+        """Draw the picture panel; returns the horizontal space it takes (panel + gap)."""
+        s = self.s
+        x0, y0 = s(120), s(250)
+        pw = int((self.w - 2 * s(120)) * 0.47)
+        x1, y1 = x0 + pw, self.bottom - s(10)
+        a = ease(p / 0.7) if upto == 0 else 1.0
+        sc_ = (0.94 + 0.06 * ease(p)) if upto == 0 else 1.0
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        hw, hh = pw / 2 * sc_, (y1 - y0) / 2 * sc_
+        box = [int(cx - hw), int(cy - hh), int(cx + hw), int(cy + hh)]
+        self.shadow(d, box, a, 22)
+        d.rounded_rectangle(box, 22, fill=mix(PANEL, a), outline=mix(ACC_DIM, a), width=s(3))
+        img_id = sc.get("image", "")
+        meta = self.assets.get(img_id) or {}
+        label = f"Picture from {meta['locator']}" if meta.get("locator") else ""
+        lab_h = s(46) if label else 0
+        pad = s(22)
+        pic = self._load_image(img_id, pw - 2 * pad, (y1 - y0) - 2 * pad - lab_h)
+        if pic is not None:
+            if sc_ < 0.999:
+                pic = pic.resize((max(1, int(pic.width * sc_)), max(1, int(pic.height * sc_))), Image.BILINEAR)
+            px = int(cx - pic.width / 2)
+            py = int(box[1] + pad + ((box[3] - box[1]) - 2 * pad - lab_h - pic.height) / 2)
+            if a >= 0.999:
+                im.paste(pic, (px, py))
+            else:
+                im.paste(pic, (px, py), Image.new("L", pic.size, int(255 * a)))
+        else:
+            f = font(False, s(28))
+            msg = "(picture could not be loaded)"
+            d.text((cx - d.textlength(msg, font=f) / 2, cy), msg, font=f, fill=mix(DIM, a))
+        if label:
+            f = font(False, s(24))
+            d.text((cx - d.textlength(label, font=f) / 2, box[3] - pad - s(30)), label, font=f, fill=mix(MUTED, a))
+        return pw + s(50)
 
     def _draw_path(self, d, pts, frac, color):
         segs = [(pts[i], pts[i + 1]) for i in range(len(pts) - 1)]
@@ -512,17 +667,61 @@ class Canvas:
         band_h = s(size + 44)
         y0 = self.h - s(105) - band_h
         x0 = (self.w - total) / 2
-        d.rounded_rectangle([x0 - s(34), y0, x0 + total + s(34), y0 + band_h], s(18), fill=(8, 17, 30))
+        d.rounded_rectangle([x0 - s(34), y0, x0 + total + s(34), y0 + band_h], s(18), fill=CAP_BG)
         x = x0
         for i, (w, wd) in enumerate(zip(words, widths)):
-            col = GOLD if i == cur else (TXT if i < cur else DIM)
+            # fixed caption colours: the band is always dark, whatever the theme
+            col = (250, 204, 21) if i == cur else ((240, 246, 252) if i < cur else (120, 138, 160))
             d.text((x, y0 + s(20)), w, font=f, fill=col)
             x += wd + sp
 
-    def frame(self, sc, idx, n, upto, p, srcs, layout, credit, cap):
+    def progress(self, im, progress):
+        d = ImageDraw.Draw(im)
+        d.rectangle([0, self.h - self.s(8), self.w, self.h], fill=PANEL)
+        d.rectangle([0, self.h - self.s(8), int(self.w * progress), self.h], fill=ACC)
+
+    def zoom(self, im, z: float, focus=(0.5, 0.45)):
+        """Camera push-in: scale the frame by z around a focus point (fractions of width/height)."""
+        if abs(z - 1.0) < 1e-4:
+            return im
+        fx, fy = focus[0] * self.w, focus[1] * self.h
+        return im.transform((self.w, self.h), Image.AFFINE, (1 / z, 0, fx * (1 - 1 / z), 0, 1 / z, fy * (1 - 1 / z)),
+                            resample=Image.BILINEAR)
+
+    def wipe(self, im, amount: float, phase: str):
+        """Scene transition. phase 'out': two slanted panels sweep in from the right until they cover the frame.
+        phase 'in': they continue off to the left, revealing the new scene. Both meet at a fully covered frame."""
+        if amount <= 0 and phase == "out":
+            return
+        if amount >= 1 and phase == "in":
+            return
+        d = ImageDraw.Draw(im)
+        sk = self.s(260)
+        span = self.w + 2 * sk
+        if phase == "out":
+            u_acc = 1 - ease(min(1.0, amount * 1.25))
+            u_main = 1 - ease(max(0.0, amount * 1.25 - 0.25))
+        else:
+            u_main = -ease(min(1.0, amount * 1.25))
+            u_acc = -ease(max(0.0, amount * 1.25 - 0.25))
+        for u, col in ((u_acc, ACC), (u_main, PANEL_DIM)):
+            x = u * span
+            d.polygon([(x, 0), (x + self.w + sk, 0), (x + self.w, self.h), (x - sk, self.h)], fill=col)
+
+    def frame(self, sc, idx, n, upto, p, srcs, layout, credit, cap, fx: dict | None = None):
+        """fx (all optional): t = video time (background drift), zoom, ul / pulse = spoken-word emphasis,
+        wipe = (amount, 'in'|'out'), fade = 0..1 fade from black, progress = 0..1."""
+        self.fx = fx or {}
         if sc.get("kind") == "title":
             im = self.title_frame(sc, idx, n, credit, p)
         else:
             im = self.points_frame(sc, idx, n, upto, p, srcs, layout)
+        im = self.zoom(im, self.fx.get("zoom", 1.0))
+        self.progress(im, self.fx.get("progress", idx / n))
         self.caption(im, cap)
+        if self.fx.get("wipe"):
+            self.wipe(im, *self.fx["wipe"])
+        fade = self.fx.get("fade", 1.0)
+        if fade < 1.0:
+            im = Image.blend(Image.new("RGB", im.size, (0, 0, 0)), im, clamp(fade))
         return im
